@@ -239,7 +239,10 @@ export interface VCardNamespace {
   listOrders(query?: VCardListOrdersQuery): Promise<Record<string, unknown>>;
   getOrder(orderId: string | number): Promise<Record<string, unknown>>;
   updateCardRemark(cardId: string | number, remark: string): Promise<Record<string, unknown>>;
-  // HMAC 头签名(敏感 / 写)
+  // HMAC 头签名(敏感 / 写)—— SDK 自身发请求用第二版并带 X-Sign-Version: 2
+  /** 第二版签名,配合请求头 X-Sign-Version: 2 使用 */
+  signV2(ts: string, nonce: string, method: string, path: string, rawQuery: string, body: string): string;
+  /** @deprecated 第一版签名(保留原有行为);请改用 signV2() 并带 X-Sign-Version: 2 */
   sign(ts: string, nonce: string, method: string, path: string, rawQuery: string, body: string): string;
   getCardDetails(cardId: string | number): Promise<Record<string, unknown>>;
   getCardCode(cardId: string | number): Promise<Record<string, unknown>>;

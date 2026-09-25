@@ -2,6 +2,17 @@
 
 本仓库遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 和 [Semantic Versioning](https://semver.org/lang/zh-CN/).
 
+## [Unreleased]
+
+### 变更(Changed)
+
+- **四语言 SDK(Go / Node / Python / PHP)的 HMAC 头签名改用第二版**(VCard 的 `getCardDetails` / `getCardCode` / `openCard` / `rechargeCard` / `cancelCard`),请求新增头 **`X-Sign-Version: 2`**,`X-Key-ID / X-Timestamp / X-Nonce / X-Signature` 不变:
+  - 待签串 = `NEXCORE-HMAC-SHA256-V2`、timestamp、nonce、METHOD(大写)、path(不含 query)、rawQuery(实际发送的 query 原文,无则为空串)、`hex(SHA-256(body 原始字节))` 共 7 个字段,**用 `\n` 分隔**(末尾无换行);`X-Signature = hex(HMAC-SHA256(apiSecret, 待签串))`
+  - 与第一版的区别:字段之间有分隔符(不再直接拼接)、body 取 SHA-256 摘要而非原文参与签名、query 纳入签名且**无「不含 query」回退**、nonce 限 64 字节以内
+  - 签名计算抽成可单测的纯函数:Go `SignHeaderV2` / `SignStringV2`;Node `signHeaderV2` / `signStringV2`(`src/namespaces/vcard.js` 导出;新增 `client.vcard.signV2()`);Python `nexcore.namespaces.vcard.sign_header_v2` / `sign_string_v2`;PHP `VCard::signHeaderV2()` / `VCard::signStringV2()`;四语言共用同一组标准向量测试
+- **Node**:公开方法 `client.vcard.sign()` **保持第一版原有行为**(自己拼请求头、未带 `X-Sign-Version` 的集成不受影响),标记为 `@deprecated`,请改用 `signV2()` 并带 `X-Sign-Version: 2`
+- **需要服务端支持第二版签名**(平台 2026-09-25 之后的版本;**请先确认服务端已升级再升级 SDK**,否则签名请求会返回 401);服务端继续接受不带 `X-Sign-Version` 的第一版,已有自行实现第一版签名的集成不受影响
+
 ## [3.3.0] - 2026-07-15
 
 ### 品牌(Brand)

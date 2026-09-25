@@ -27,7 +27,8 @@ import (
 //	GET  /api/v1/vcard/orders/{id}                 GetOrder             单笔订单
 //	PUT  /api/v1/vcard/cards/{id}/remark           UpdateCardRemark     修改卡备注
 //
-// 资金 / 敏感(HMAC-SHA256 签名 + X-Key-ID/X-Timestamp/X-Nonce/X-Signature):
+// 资金 / 敏感(HMAC-SHA256 第二版签名 + X-Key-ID/X-Timestamp/X-Nonce/X-Signature/X-Sign-Version: 2,
+// 算法见 SignStringV2 / SignHeaderV2):
 //
 //	GET  /api/v1/vcard/cards/{id}/details          GetCardDetails       卡敏感信息(卡号等)
 //	GET  /api/v1/vcard/cards/{id}/code             GetCardCode          CVV / 安全码
@@ -51,18 +52,50 @@ func (n *VCardNamespace) headers() (map[string]string, error) {
 	}, nil
 }
 
+// signVersionV2 第二版签名的算法标识(待签串首行),与请求头 X-Sign-Version: 2 配套.
+const signVersionV2 = "NEXCORE-HMAC-SHA256-V2"
+
+// SignStringV2 返回 HMAC 头签名第二版的待签串(纯函数,便于单测 / 自行对接时对照).
+//
+// 待签串 = 下面 7 个字段用 "\n" 连接(字段之间一个换行,末尾没有换行):
+//
+//	NEXCORE-HMAC-SHA256-V2
+//	<timestamp>            unix 秒,十进制
+//	<nonce>                一次性随机串,≤ 64 字节
+//	<METHOD>               大写
+//	<path>                 请求路径,不含 query(如 /api/v1/vcard/cards)
+//	<rawQuery>             实际发送的 query 原文,不含 "?";没有 query 为空串
+//	<hex(sha256(body))>    body 原始字节的 SHA-256 小写 hex;无 body 为空串的摘要
+//
+// 与后端 internal/middleware/api_auth.go 的 SignStringV2 字节级一致.
+func SignStringV2(ts, nonce, method, path, rawQuery string, body []byte) string {
+	sum := sha256.Sum256(body)
+	return strings.Join([]string{
+		signVersionV2, ts, nonce, strings.ToUpper(method), path, rawQuery, hex.EncodeToString(sum[:]),
+	}, "\n")
+}
+
+// SignHeaderV2 计算 HMAC 头签名第二版:X-Signature = hex_lower( HMAC_SHA256(secret, SignStringV2(...)) ).
+//
+// 纯函数,不读 Client 配置、不发请求;signedRequest 内部调用它,
+// 对接方自行实现签名时也可用它对照.
+func SignHeaderV2(secret, ts, nonce, method, path, rawQuery string, body []byte) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(SignStringV2(ts, nonce, method, path, rawQuery, body)))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
 // signedRequest 统一处理 HMAC 签名头 + BodyRaw 发送.
 //
-// 严格保证签名串里的 body 与实际发出的字节完全一致:bodyBytes 既参与签名,
+// 严格保证签名里的 body 与实际发出的字节完全一致:bodyBytes 既参与签名(取 SHA-256 摘要),
 // 又通过 requestOpts.BodyRaw 原样发出(像 withdraw 那样),杜绝 http 层二次序列化
-// 导致签名不匹配.GET 请求 bodyBytes 传 nil,签名里 body 视为空字符串.
+// 导致签名不匹配.GET 请求 bodyBytes 传 nil,摘要按空串计算.
 //
-// 签名公式(与后端 internal/middleware/api_auth.go verifySignature 字节级一致):
+// 签名用第二版(见 SignHeaderV2),请求带 X-Sign-Version: 2.
+// 服务端仍接受不带 X-Sign-Version 的第一版(字段直接拼接),已有集成不受影响.
 //
-//	payload = ts + nonce + method + path + rawQuery + body
-//	sig     = hex_lower( HMAC_SHA256(APISecret, payload) )
-//
-// 这些签名接口都不带 query,rawQuery 固定为 "".
+// 这些签名接口都不带 query,rawQuery 固定为 "";将来若签名请求需要 query,
+// 签名用的 rawQuery 必须与实际发出去的 query 原文是同一个字符串(第二版没有回退).
 func (n *VCardNamespace) signedRequest(method, path string, bodyBytes []byte) (json.RawMessage, error) {
 	if n.c.cfg.APIKey == "" || n.c.cfg.APISecret == "" {
 		return nil, &Error{Message: "APIKey / APISecret not configured", Code: -1}
@@ -75,23 +108,16 @@ func (n *VCardNamespace) signedRequest(method, path string, bodyBytes []byte) (j
 	}
 
 	const rawQuery = "" // 签名接口均无 query
-	body := ""
-	if bodyBytes != nil {
-		body = string(bodyBytes)
-	}
-
-	payload := ts + nonce + strings.ToUpper(method) + path + rawQuery + body
-	mac := hmac.New(sha256.New, []byte(n.c.cfg.APISecret))
-	mac.Write([]byte(payload))
-	sig := hex.EncodeToString(mac.Sum(nil))
+	sig := SignHeaderV2(n.c.cfg.APISecret, ts, nonce, method, path, rawQuery, bodyBytes)
 
 	return n.c.transport.do(method, path, &requestOpts{
 		BodyRaw: bodyBytes,
 		Headers: map[string]string{
-			"X-Key-ID":    n.c.cfg.APIKey,
-			"X-Timestamp": ts,
-			"X-Nonce":     nonce,
-			"X-Signature": sig,
+			"X-Key-ID":       n.c.cfg.APIKey,
+			"X-Timestamp":    ts,
+			"X-Nonce":        nonce,
+			"X-Signature":    sig,
+			"X-Sign-Version": "2",
 		},
 	})
 }

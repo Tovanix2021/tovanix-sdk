@@ -9,10 +9,16 @@
  *   1) 只读 / 普通操作 —— X-API-Key + X-Secret-Key 双 header(同 Energy::authHeaders()).
  *      info / bins / cards / transactions / orders / remark
  *
- *   2) 敏感操作(读卡明文 / 开卡 / 充值 / 注销)—— HMAC-SHA256 头签名:
- *      payload = ts . nonce . METHOD . path . rawQuery . body
- *      sig     = hash_hmac('sha256', payload, api_secret)  (小写 hex)
- *      头:X-Key-ID / X-Timestamp / X-Nonce / X-Signature
+ *   2) 敏感操作(读卡明文 / 开卡 / 充值 / 注销)—— HMAC-SHA256 头签名第二版
+ *      (与后端 internal/middleware/api_auth.go 的 SignStringV2 字节级一致,见 signStringV2()):
+ *      待签串 = implode("\n", [
+ *                 'NEXCORE-HMAC-SHA256-V2', ts, nonce, METHOD, path, rawQuery,
+ *                 hash('sha256', body),          // body 原始字节的 SHA-256 小写 hex,无 body 为空串的摘要
+ *               ])                               // 字段之间一个换行,末尾没有换行
+ *      sig    = hash_hmac('sha256', 待签串, api_secret)  (小写 hex)
+ *      头:X-Key-ID / X-Timestamp / X-Nonce / X-Signature / X-Sign-Version: 2
+ *      服务端仍接受不带 X-Sign-Version 的第一版(ts . nonce . METHOD . path . rawQuery . body
+ *      直接拼接),已有集成不受影响.
  *      关键:POST body 先 json_encode 成字符串,对该串签名,再原样作为请求体发送
  *           (Http::request 支持传字符串 body 绕过二次 json_encode,保证签名字节一致).
  *
@@ -47,6 +53,9 @@ class VCard
 
     public function __construct(Client $c) { $this->client = $c; }
 
+    /** 第二版签名的算法标识(待签串首行),与请求头 X-Sign-Version: 2 配套. */
+    public const SIGN_V2_ALGORITHM = 'NEXCORE-HMAC-SHA256-V2';
+
     // ---------- 鉴权 ----------
 
     /**
@@ -66,15 +75,64 @@ class VCard
     }
 
     /**
-     * HMAC 头签名统一发请求(敏感操作用).
+     * HMAC 头签名第二版的待签串(纯函数).
      *
-     * payload = ts . nonce . METHOD . path . rawQuery . body
+     * 7 个字段用 "\n" 连接(字段之间一个换行,末尾没有换行):
+     *   NEXCORE-HMAC-SHA256-V2 / ts / nonce / METHOD / path / rawQuery / hash('sha256', body)
+     *
+     * @param string $ts       unix 秒字符串
+     * @param string $nonce    一次性随机串(≤ 64 字节)
+     * @param string $method   HTTP 方法(内部转大写)
+     * @param string $path     请求路径(不含 query)
+     * @param string $rawQuery 实际发送的 query 原文(不含 "?";无 query 为 "")
+     * @param string $body     实际发送的 body 原始字节(无 body 为 "")
+     */
+    public static function signStringV2(
+        string $ts,
+        string $nonce,
+        string $method,
+        string $path,
+        string $rawQuery,
+        string $body
+    ): string {
+        return implode("\n", [
+            self::SIGN_V2_ALGORITHM,
+            $ts,
+            $nonce,
+            strtoupper($method),
+            $path,
+            $rawQuery,
+            hash('sha256', $body),
+        ]);
+    }
+
+    /**
+     * HMAC 头签名第二版(纯函数):hash_hmac('sha256', signStringV2(...), $secret),小写 hex.
+     *
+     * 配合请求头 X-Sign-Version: 2 使用;signedRequest() 内部调用它,对接方自行实现时也可用来对照.
+     */
+    public static function signHeaderV2(
+        string $secret,
+        string $ts,
+        string $nonce,
+        string $method,
+        string $path,
+        string $rawQuery,
+        string $body
+    ): string {
+        return hash_hmac('sha256', self::signStringV2($ts, $nonce, $method, $path, $rawQuery, $body), $secret);
+    }
+
+    /**
+     * HMAC 头签名统一发请求(敏感操作用,第二版签名 + X-Sign-Version: 2).
+     *
      *   - ts:       (string)time()(秒级 unix 时间戳)
      *   - nonce:    bin2hex(random_bytes(8))(一次性随机串)
      *   - METHOD:   HTTP 方法大写
      *   - path:     请求路径(含 :id,不含 query)
-     *   - rawQuery: 这些签名端点均无 query,固定 ""
-     *   - body:     实际发送的 JSON 字符串(GET / 无 body 为 "")
+     *   - rawQuery: 这些签名端点均无 query,固定 "";将来若要带 query,签名用的必须与
+     *               实际发出去的是同一个字符串(第二版没有回退)
+     *   - body:     实际发送的 JSON 字符串(GET / 无 body 为 ""),签名取其 SHA-256 摘要
      *
      * @param string $method
      * @param string $path
@@ -104,8 +162,7 @@ class VCard
             }
         }
 
-        $payload = $ts . $nonce . $method . $path . $rawQuery . $bodyStr;
-        $sig     = hash_hmac('sha256', $payload, $apiSecret);
+        $sig = self::signHeaderV2((string) $apiSecret, $ts, $nonce, $method, $path, $rawQuery, $bodyStr);
 
         return $this->client->http->request($method, $path, [
             // 传字符串绕过 Http 再次 json_encode;无 body 时传 null 不发请求体
@@ -115,6 +172,7 @@ class VCard
                 'X-Timestamp: ' . $ts,
                 'X-Nonce: ' . $nonce,
                 'X-Signature: ' . $sig,
+                'X-Sign-Version: 2',
             ],
         ]);
     }

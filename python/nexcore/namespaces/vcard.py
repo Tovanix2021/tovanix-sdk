@@ -6,31 +6,43 @@
 
     1. **双密钥读**(X-API-Key + X-Secret-Key)— 只读 / 低敏接口
        与 energy / account 同一套 MPK 商户密钥.
-    2. **HMAC 头签名**(X-Key-ID + X-Timestamp + X-Nonce + X-Signature)
+    2. **HMAC 头签名**(X-Key-ID + X-Timestamp + X-Nonce + X-Signature + X-Sign-Version: 2)
        — 涉及资金或敏感数据(开卡 / 充值 / 注销 / 卡密 / CVV)的接口,
        后端挂 ``RequireAPISignature()`` 强制签名.
 
 account 与 vcard 共用 ``api_key`` / ``api_secret`` 这一对 MPK 商户密钥
 (在 :class:`~nexcore.client.Client` 的 ``api_key`` / ``api_secret`` 字段配置).
 
-签名算法(已与后端 ``internal/middleware/api_auth.go`` 字节级对齐)::
+签名算法 —— 第二版(与后端 ``internal/middleware/api_auth.go`` 的 ``SignStringV2`` 字节级对齐,
+见 :func:`sign_string_v2` / :func:`sign_header_v2`)::
 
     ts        = str(int(time.time()))          # 秒级 unix
-    nonce     = secrets.token_hex(8)           # 一次性,5min 不可重复
-    payload   = ts + nonce + METHOD + path + raw_query + body
-    signature = hex(hmac_sha256(api_secret, payload))
+    nonce     = secrets.token_hex(8)           # 一次性,5min 不可重复,≤ 64 字节
+    待签串    = "\\n".join([
+                    "NEXCORE-HMAC-SHA256-V2",
+                    ts,
+                    nonce,
+                    METHOD,                    # 大写
+                    path,                      # 不含 query
+                    raw_query,                 # 实际发送的 query 原文,不含 "?";无 query 为 ""
+                    sha256(body_bytes).hexdigest(),   # 无 body 为空串的摘要
+                ])                             # 字段之间一个换行,末尾没有换行
+    signature = hex(hmac_sha256(api_secret, 待签串))
 
     headers:
-        X-Key-ID    = api_key
-        X-Timestamp = ts
-        X-Nonce     = nonce
-        X-Signature = signature
+        X-Key-ID       = api_key
+        X-Timestamp    = ts
+        X-Nonce        = nonce
+        X-Signature    = signature
+        X-Sign-Version = 2
 
 其中 ``path`` 含 ``:id`` 但不含 query;``raw_query`` 这些签名接口均为空串("");
-``body`` 为实际发出的 JSON 字符串(GET 为 "")。
+``body_bytes`` 为实际发出的 body 字节(GET 为 b"")。
+服务端仍接受不带 ``X-Sign-Version`` 的第一版(ts + nonce + METHOD + path + raw_query + body
+直接拼接),已有集成不受影响.
 
-⚠️ POST 关键:必须**先 ``json.dumps`` 成字符串、对该串签名、再用 http 的 ``body_raw``
-发同一串字节**,避免二次序列化导致签名串与实际 body 字节不一致(http.py 的
+⚠️ POST 关键:必须**先 ``json.dumps`` 成字节、对这份字节签名、再用 http 的 ``body_raw``
+发同一串字节**,避免二次序列化导致签名用的 body 与实际 body 字节不一致(http.py 的
 ``body_raw`` 优先正是为此).
 """
 
@@ -40,12 +52,72 @@ import hmac
 import json
 import secrets
 import time
-from typing import TYPE_CHECKING, Any, Dict, Optional
+from typing import TYPE_CHECKING, Any, Dict, Optional, Union
 
 from ..errors import NexCoreError
 
 if TYPE_CHECKING:
     from ..client import Client
+
+
+#: 第二版签名的算法标识(待签串首行),与请求头 ``X-Sign-Version: 2`` 配套.
+SIGN_V2_ALGORITHM = "NEXCORE-HMAC-SHA256-V2"
+
+
+def sign_string_v2(
+    ts: str,
+    nonce: str,
+    method: str,
+    path: str,
+    raw_query: str,
+    body: Union[bytes, str, None] = None,
+) -> str:
+    """HMAC 头签名第二版的待签串(纯函数).
+
+    7 个字段用 ``"\\n"`` 连接(字段之间一个换行,末尾没有换行)::
+
+        NEXCORE-HMAC-SHA256-V2 / ts / nonce / METHOD / path / raw_query / hex(sha256(body))
+
+    Args:
+        ts: unix 秒字符串.
+        nonce: 一次性随机串(≤ 64 字节).
+        method: HTTP 方法(内部转大写).
+        path: 请求路径(不含 query).
+        raw_query: 实际发送的 query 原文(不含 ``?``;无 query 为 ``""``).
+        body: 实际发送的 body 字节;``str`` 按 UTF-8 编码;``None`` 视为空.
+    """
+    if body is None:
+        body_bytes = b""
+    elif isinstance(body, str):
+        body_bytes = body.encode("utf-8")
+    else:
+        body_bytes = bytes(body)
+    return "\n".join([
+        SIGN_V2_ALGORITHM,
+        str(ts),
+        str(nonce),
+        str(method).upper(),
+        path,
+        raw_query or "",
+        hashlib.sha256(body_bytes).hexdigest(),
+    ])
+
+
+def sign_header_v2(
+    secret: str,
+    ts: str,
+    nonce: str,
+    method: str,
+    path: str,
+    raw_query: str,
+    body: Union[bytes, str, None] = None,
+) -> str:
+    """HMAC 头签名第二版(纯函数):``hex(hmac_sha256(secret, sign_string_v2(...)))``,小写.
+
+    配合请求头 ``X-Sign-Version: 2`` 使用.
+    """
+    msg = sign_string_v2(ts, nonce, method, path, raw_query, body)
+    return hmac.new(secret.encode("utf-8"), msg.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 def verify_webhook(params: Dict[str, Any], secret: str) -> bool:
@@ -95,7 +167,7 @@ class VCard:
     PUT  /api/v1/vcard/cards/:id/remark        update_card_remark      修改卡备注
     =========================================  ======================  =====================
 
-    HMAC 头签名(X-Key-ID + X-Timestamp + X-Nonce + X-Signature):
+    HMAC 头签名(X-Key-ID + X-Timestamp + X-Nonce + X-Signature + X-Sign-Version: 2):
 
     =========================================  ======================  =====================
     Endpoint                                   方法                    作用
@@ -130,11 +202,11 @@ class VCard:
         path: str,
         body_dict: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        """统一处理 HMAC 头签名请求.
+        """统一处理 HMAC 头签名请求(第二版,带 ``X-Sign-Version: 2``).
 
-        POST/PUT:把 ``body_dict`` 先 ``json.dumps`` 成字符串,对该串签名,
-        再用 ``body_raw`` 发出同一串字节(确保签名串 == 实际 body 字节).
-        GET:无 body,签名 body 段为空串.
+        POST/PUT:把 ``body_dict`` 先 ``json.dumps`` 成字节,对这份字节签名(取 SHA-256 摘要),
+        再用 ``body_raw`` 发出同一串字节(确保签名用的 body == 实际 body 字节).
+        GET:无 body,摘要按空串计算.
 
         Args:
             method: HTTP 方法.
@@ -149,16 +221,15 @@ class VCard:
         ts = str(int(time.time()))
         nonce = secrets.token_hex(8)
         method_up = method.upper()
-        raw_query = ""  # 这些签名接口均无 query 参数
+        # 这些签名接口均无 query 参数;将来若要带 query,签名用的必须与实际发出去的
+        # 是同一个字符串(第二版没有回退).
+        raw_query = ""
 
         body_bytes: Optional[bytes] = None
-        body_str = ""
         if body_dict is not None:
             body_bytes = json.dumps(body_dict, ensure_ascii=False).encode("utf-8")
-            body_str = body_bytes.decode("utf-8")
 
-        payload = ts + nonce + method_up + path + raw_query + body_str
-        sig = hmac.new(api_secret.encode(), payload.encode(), hashlib.sha256).hexdigest()
+        sig = sign_header_v2(api_secret, ts, nonce, method_up, path, raw_query, body_bytes)
 
         return self._c.http.request(
             method_up,
@@ -169,6 +240,7 @@ class VCard:
                 "X-Timestamp": ts,
                 "X-Nonce": nonce,
                 "X-Signature": sig,
+                "X-Sign-Version": "2",
             },
         )
 

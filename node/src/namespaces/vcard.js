@@ -17,29 +17,81 @@
  *       GET /api/v1/vcard/orders/{id}                 getOrder               单笔订单
  *       PUT /api/v1/vcard/cards/{id}/remark           updateCardRemark       改卡备注
  *
- *  ② HMAC 头签名(敏感 / 写操作类):X-Key-ID + X-Timestamp + X-Nonce + X-Signature
+ *  ② HMAC 头签名(敏感 / 写操作类):X-Key-ID + X-Timestamp + X-Nonce + X-Signature + X-Sign-Version: 2
  *       GET  /api/v1/vcard/cards/{id}/details         getCardDetails         卡敏感详情(卡号等)
  *       GET  /api/v1/vcard/cards/{id}/code            getCardCode            CVV / 安全码
  *       POST /api/v1/vcard/cards                      openCard               开卡
  *       POST /api/v1/vcard/cards/{id}/recharge        rechargeCard           充值
  *       POST /api/v1/vcard/cards/{id}/cancel          cancelCard             销卡(无 body)
  *
- * 签名算法(与后端字节级一致):
- *   ts      = 当前 unix 秒字符串
- *   nonce   = crypto.randomBytes(8).toString('hex')
- *   method  = 大写
- *   path    = 请求路径(含 id,不含 query)
- *   rawQuery= ""(签名接口均无 query)
- *   body    = 实际发送的 JSON 字符串(GET / 无 body 为 "")
- *   payload = ts + nonce + method + path + rawQuery + body
- *   sig     = HMAC-SHA256(apiSecret, payload) 的 hex
+ * 签名算法 —— 第二版(与后端 internal/middleware/api_auth.go SignStringV2 字节级一致):
+ *   待签串 = 下面 7 个字段用 "\n" 连接(字段之间一个换行,末尾没有换行)
+ *     1. NEXCORE-HMAC-SHA256-V2          固定算法标识
+ *     2. ts                              当前 unix 秒字符串
+ *     3. nonce                           crypto.randomBytes(8).toString('hex'),≤ 64 字节
+ *     4. METHOD                          大写
+ *     5. path                            请求路径(含 id,不含 query)
+ *     6. rawQuery                        实际发送的 query 原文(不含 "?";签名接口均无 query,为 "")
+ *     7. hex(sha256(body))               body 原始字节的 SHA-256 小写 hex(GET / 无 body 为空串的摘要)
+ *   X-Signature    = HMAC-SHA256(apiSecret, 待签串) 的小写 hex
+ *   X-Sign-Version = 2
  *
- * 关键:POST 先 JSON.stringify 成字符串,对该字符串签名,再把"同一字符串"原样作为
+ * 服务端仍接受不带 X-Sign-Version 的第一版(ts + nonce + METHOD + path + rawQuery + body
+ * 直接拼接),已有集成不受影响.
+ *
+ * 关键:POST 先 JSON.stringify 成字符串,对该字符串(UTF-8 字节)签名,再把"同一字符串"原样作为
  * 请求 body 发送(http.js 对 string body 不二次序列化),保证签名字节与发送字节一致.
  */
 
 const crypto = require('crypto');
 const { NexCoreError } = require('../errors');
+
+/** 第二版签名的算法标识(待签串首行),与请求头 X-Sign-Version: 2 配套. */
+const SIGN_V2_ALGORITHM = 'NEXCORE-HMAC-SHA256-V2';
+
+/**
+ * HMAC 头签名第二版的待签串(纯函数).
+ *
+ * @param {string} ts - unix 秒字符串
+ * @param {string} nonce - 一次性随机串(≤ 64 字节)
+ * @param {string} method - HTTP 方法(内部转大写)
+ * @param {string} path - 请求路径(含 id,不含 query)
+ * @param {string} rawQuery - 实际发送的 query 原文(不含 "?";无 query 为 "")
+ * @param {string|Buffer|Uint8Array} [body] - 实际发送的 body(字符串按 UTF-8 取字节;无 body 传 "" / undefined)
+ * @returns {string}
+ */
+function signStringV2(ts, nonce, method, path, rawQuery, body) {
+  const bodyBytes = body === undefined || body === null ? Buffer.alloc(0)
+    : (typeof body === 'string' ? Buffer.from(body, 'utf8') : Buffer.from(body));
+  const bodyDigest = crypto.createHash('sha256').update(bodyBytes).digest('hex');
+  return [
+    SIGN_V2_ALGORITHM,
+    String(ts),
+    String(nonce),
+    String(method).toUpperCase(),
+    String(path),
+    rawQuery == null ? '' : String(rawQuery),
+    bodyDigest,
+  ].join('\n');
+}
+
+/**
+ * HMAC 头签名第二版:X-Signature = HMAC-SHA256(secret, signStringV2(...)) 的小写 hex(纯函数).
+ *
+ * @param {string} secret - apiSecret
+ * @param {string} ts
+ * @param {string} nonce
+ * @param {string} method
+ * @param {string} path
+ * @param {string} rawQuery
+ * @param {string|Buffer|Uint8Array} [body]
+ * @returns {string} 64 字符小写 hex
+ */
+function signHeaderV2(secret, ts, nonce, method, path, rawQuery, body) {
+  return crypto.createHmac('sha256', secret)
+    .update(signStringV2(ts, nonce, method, path, rawQuery, body))
+    .digest('hex');
+}
 
 class VCard {
   /** @param {import('../client').Client} client */
@@ -134,9 +186,30 @@ class VCard {
   // ---------- ② HMAC 头签名(敏感 / 写操作) ----------
 
   /**
-   * 计算 HMAC-SHA256 头签名(hex).
+   * 计算 HMAC-SHA256 头签名第二版(hex),密钥取 client 的 apiSecret.
    *
    * 业务方一般无需直接调,_signedRequest 内部自动调用;公开便于测试 / 自实现调试.
+   * 算法见模块级 signHeaderV2;得到的签名须配合请求头 X-Sign-Version: 2 使用.
+   *
+   * @param {string} ts - unix 秒字符串
+   * @param {string} nonce - 一次性随机串(≤ 64 字节)
+   * @param {string} method - HTTP 方法
+   * @param {string} path - 请求路径(含 id,不含 query)
+   * @param {string} rawQuery - 实际发送的 query 原文(签名接口为空)
+   * @param {string} body - 实际发送的 body 字符串(GET / 无 body 为 "")
+   * @returns {string} 64 字符小写 hex 签名
+   */
+  signV2(ts, nonce, method, path, rawQuery, body) {
+    const secret = this._c.get('apiSecret');
+    if (!secret) throw new NexCoreError('apiSecret not configured');
+    return signHeaderV2(secret, ts, nonce, method, path, rawQuery, body);
+  }
+
+  /**
+   * 计算 HMAC-SHA256 头签名第一版(hex)——保留原有行为,供自己拼请求头、尚未加 X-Sign-Version 的集成使用.
+   *
+   * @deprecated 请改用 signV2(),并在请求头带 X-Sign-Version: 2.第一版字段直接拼接无分隔符,
+   *   服务端仍接受(不带 X-Sign-Version 时),但会在公告后下线.
    *
    * @param {string} ts - unix 秒字符串
    * @param {string} nonce - 一次性随机串
@@ -154,7 +227,7 @@ class VCard {
   }
 
   /**
-   * 内部统一发签名请求 — 自动加 4 个鉴权头.
+   * 内部统一发签名请求 — 自动加 5 个鉴权头(含 X-Sign-Version: 2).
    *
    * @private
    * @param {string} method - 大写 GET / POST
@@ -178,8 +251,9 @@ class VCard {
       bodyStr = JSON.stringify(bodyObj);
       bodyToSend = bodyStr;
     }
-    const rawQuery = ''; // 签名接口均无 query
-    const sig = this.sign(ts, nonce, method, path, rawQuery, bodyStr);
+    // 签名接口均无 query;将来若要带 query,签名用的必须与实际发出去的是同一个字符串(第二版无回退).
+    const rawQuery = '';
+    const sig = signHeaderV2(secret, ts, nonce, method, path, rawQuery, bodyStr);
 
     return this._c.http.request(method, path, {
       body: bodyToSend,
@@ -188,6 +262,7 @@ class VCard {
         'X-Timestamp': ts,
         'X-Nonce': nonce,
         'X-Signature': sig,
+        'X-Sign-Version': '2',
       },
     });
   }
@@ -245,4 +320,4 @@ class VCard {
   }
 }
 
-module.exports = { VCard };
+module.exports = { VCard, signHeaderV2, signStringV2 };
