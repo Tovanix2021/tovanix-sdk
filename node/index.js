@@ -12,5 +12,7 @@
 
 const { Client } = require('./src/client');
 const { NexCoreError } = require('./src/errors');
+// HMAC 头签名第二版的纯函数(自己拼请求头 / 调试签名时用;请求需带 X-Sign-Version: 2)
+const { signHeaderV2, signStringV2 } = require('./src/namespaces/vcard');
 
-module.exports = { Client, NexCoreError };
+module.exports = { Client, NexCoreError, signHeaderV2, signStringV2 };

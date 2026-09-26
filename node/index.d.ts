@@ -18,6 +18,14 @@ export interface ClientConfig {
   userAgent?: string;
 }
 
+/**
+ * HMAC 头签名第二版的待签串:7 行用 "\n" 连接 ——
+ * NEXCORE-HMAC-SHA256-V2 / ts / nonce / METHOD / path / rawQuery / hex(sha256(body))。
+ */
+export function signStringV2(ts: string, nonce: string, method: string, path: string, rawQuery: string, body?: string | Uint8Array): string;
+/** HMAC 头签名第二版:hex(HMAC-SHA256(secret, signStringV2(...))),请求需带 X-Sign-Version: 2。 */
+export function signHeaderV2(secret: string, ts: string, nonce: string, method: string, path: string, rawQuery: string, body?: string | Uint8Array): string;
+
 export class NexCoreError extends Error {
   code: number;
   requestId: string | null;
