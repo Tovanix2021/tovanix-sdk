@@ -5,7 +5,7 @@
 **面向开发者的综合数字基础服务平台 · 官方多语言 SDK**(原 NexCore)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
-[![v3.3.0](https://img.shields.io/badge/version-3.3.0-blue.svg)](./CHANGELOG.md)
+[![v3.3.1](https://img.shields.io/badge/version-3.3.1-blue.svg)](./CHANGELOG.md)
 [![Website](https://img.shields.io/badge/website-tovanix.com-2563eb.svg)](https://tovanix.com)
 [![Docs](https://img.shields.io/badge/docs-online-22c55e.svg)](https://tovanix.com/docs)
 
@@ -326,7 +326,7 @@ raw, err := c.Payment.CreateOrder(map[string]any{
 
 ## 版本
 
-当前 SDK 版本:**v3.3.0**(跟主仓库 v3.x 主线一致)
+当前 SDK 版本:**v3.3.1**(跟主仓库 v3.x 主线一致)
 
 ## 反馈
 

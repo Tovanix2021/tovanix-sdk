@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [3.3.1] - 2026-09-26
+
 ### 变更(Changed)
 
 - **四语言 SDK(Go / Node / Python / PHP)的 HMAC 头签名改用第二版**(VCard 的 `getCardDetails` / `getCardCode` / `openCard` / `rechargeCard` / `cancelCard`),请求新增头 **`X-Sign-Version: 2`**,`X-Key-ID / X-Timestamp / X-Nonce / X-Signature` 不变:
