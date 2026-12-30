@@ -10,14 +10,22 @@ Tovanix(原 NexCore)平台全能 Go 客户端,覆盖 Payment / Exchange / Energy
 
 ## 安装
 
+仓库迁移后仍沿用原有 [Go 模块路径](go.mod)，不要把 GitHub 新地址直接当成导入路径。已有项目无需修改。新项目可在含 `go.mod` 的项目根目录执行（假设同级目录尚未克隆 SDK）：
+
 ```bash
-go get github.com/DoBestone/nexcore-sdk/go
+git clone https://github.com/Tovanix2021/tovanix-sdk.git ../tovanix-sdk
+sdk_module=$(GOWORK=off go -C ../tovanix-sdk/go list -m)
+go mod edit -replace="$sdk_module=../tovanix-sdk/go"
+go get "$sdk_module"
+printf 'nexcore "%s"\n' "$sdk_module"
 ```
+
+将最后一行输出粘贴到下方示例的 `import` 块中。使用本地替换时，构建环境也要在相同的相对路径放置 SDK。
 
 ## 文件结构
 
 ```
-go.mod                 (module: github.com/DoBestone/nexcore-sdk/go)
+go.mod                 Go 模块声明
 doc.go                 package 文档
 client.go              主客户端 Client + Config + NewClient()
 http.go                底层 HTTP 传输
@@ -46,7 +54,7 @@ import (
     "log"
     "time"
 
-    nexcore "github.com/DoBestone/nexcore-sdk/go"
+    // 在这里粘贴安装步骤输出的 nexcore 导入行
 )
 
 func main() {

@@ -26,10 +26,10 @@ classifiers = [
 dependencies = ["requests>=2.25.0", "cryptography>=3.4.0"]
 
 [project.urls]
-Homepage = "https://github.com/DoBestone/nexcore-sdk"
-Repository = "https://github.com/DoBestone/nexcore-sdk"
-Issues = "https://github.com/DoBestone/nexcore-sdk/issues"
-Documentation = "https://github.com/DoBestone/nexcore-sdk/tree/main/python"
+Homepage = "https://github.com/Tovanix2021/tovanix-sdk"
+Repository = "https://github.com/Tovanix2021/tovanix-sdk"
+Issues = "https://github.com/Tovanix2021/tovanix-sdk/issues"
+Documentation = "https://github.com/Tovanix2021/tovanix-sdk/tree/main/python"
 
 [tool.setuptools.packages.find]
 include = ["nexcore*"]

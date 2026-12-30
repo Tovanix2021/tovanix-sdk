@@ -26,7 +26,7 @@ nexcores.net(旧域名,仍可用)
 
 > **📛 品牌与技术命名**
 >
-> 平台品牌已升级为 **Tovanix**(法律主体 Astrenix Inc.,美国).为保障既有集成兼容,npm / pip / composer 包名(`@nexcore/sdk` / `nexcore-sdk` / `nexcore/sdk`)与 Go module 路径(`github.com/DoBestone/nexcore-sdk/go`)**暂沿用 nexcore**,类名(如 `NexCoreError`)、命名空间、config key 均不变;未来大版本再迁移包名.
+> 平台品牌已升级为 **Tovanix**(法律主体 Astrenix Inc.,美国).为保障既有集成兼容,npm / pip / composer 包名(`@nexcore/sdk` / `nexcore-sdk` / `nexcore/sdk`)与 [Go 模块路径](go/go.mod)**暂沿用 nexcore**,类名(如 `NexCoreError`)、命名空间、config key 均不变;未来大版本再迁移包名.
 
 **设计哲学**
 
@@ -121,7 +121,7 @@ Tovanix 平台共 **9 个业务模块**,本 SDK 当前覆盖 **7 个命名空间
 | 🐘 PHP 7.4+ | [`php/`](./php/) | Composer | `composer require nexcore/sdk` |
 | 🐍 Python 3.8+ | [`python/`](./python/) | pip | `pip install nexcore-sdk` |
 | 🟢 Node.js 16+ | [`node/`](./node/) | npm | `npm install @nexcore/sdk` |
-| 🐹 Go 1.21+ | [`go/`](./go/) | go modules | `go get github.com/DoBestone/nexcore-sdk/go` |
+| 🐹 Go 1.21+ | [`go/`](./go/) | go modules | [安装与导入](go/README.md#安装) |
 
 (npm/PyPI/Packagist 发布详见 [`PUBLISH.md`](./PUBLISH.md))
 
@@ -188,7 +188,7 @@ sdk/
 │           ├── payment.js  exchange.js  energy.js  smtp.js
 │           └── withdraw.js  account.js  vcard.js
 └── go/
-    ├── go.mod                       (module: github.com/DoBestone/nexcore-sdk/go)
+    ├── go.mod                       (Go 模块声明)
     ├── doc.go / client.go / http.go / errors.go
     ├── payment.go  exchange.go  energy.go  smtp.go
     └── withdraw.go  account.go  vcard.go   (+ payment_test.go 签名语义测试)
@@ -278,9 +278,9 @@ $order = $client->payment->createOrder([
 
 ### Go
 
-```go
-import nexcore "github.com/DoBestone/nexcore-sdk/go"
+按 [Go 安装说明](go/README.md#安装) 导入包并使用别名 `nexcore`。
 
+```go
 c := nexcore.NewClient(nexcore.Config{
     BaseURL:       "https://your-domain.com",
     PaymentAppID:  "APP20260412XXXX",
@@ -330,7 +330,7 @@ raw, err := c.Payment.CreateOrder(map[string]any{
 
 ## 反馈
 
-- [GitHub Issues](https://github.com/DoBestone/nexcore-sdk/issues) — 公开提问 / Bug 反馈
+- [GitHub Issues](https://github.com/Tovanix2021/tovanix-sdk/issues) — 公开提问 / Bug 反馈
 - Tovanix 用户后台「工单」 — 私下技术支持 / 账号问题
 - `security@tovanix.com` — 安全漏洞(详见 [`SECURITY.md`](.github/SECURITY.md))
 
@@ -344,6 +344,6 @@ raw, err := c.Payment.CreateOrder(map[string]any{
 
 **🚀 立即开始**
 
-[官方网站](https://tovanix.com) · [完整 API 文档](https://tovanix.com/docs) · [注册账号](https://tovanix.com/register) · [GitHub Issues](https://github.com/DoBestone/nexcore-sdk/issues)
+[官方网站](https://tovanix.com) · [完整 API 文档](https://tovanix.com/docs) · [注册账号](https://tovanix.com/register) · [GitHub Issues](https://github.com/Tovanix2021/tovanix-sdk/issues)
 
 </div>

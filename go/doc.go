@@ -10,9 +10,7 @@
 //   - client.Account   — 账户余额 / 充值地址(X-API-Key + X-Secret-Key)
 //   - client.VCard     — 虚拟信用卡(读用双密钥;开卡/充值/注销/敏感信息用 HMAC 签名)
 //
-// 使用:
-//
-//	import nexcore "github.com/DoBestone/nexcore-sdk/go"
+// 使用 go.mod 声明的模块路径导入包，别名为 nexcore。
 //
 //	c := nexcore.NewClient(nexcore.Config{
 //	    BaseURL:               "https://your-domain.com",

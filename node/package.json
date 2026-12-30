@@ -32,13 +32,13 @@
   "dependencies": {},
   "license": "MIT",
   "author": "Tovanix Team (Astrenix Inc.)",
-  "homepage": "https://github.com/DoBestone/nexcore-sdk",
+  "homepage": "https://github.com/Tovanix2021/tovanix-sdk",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/DoBestone/nexcore-sdk.git",
+    "url": "git+https://github.com/Tovanix2021/tovanix-sdk.git",
     "directory": "node"
   },
   "bugs": {
-    "url": "https://github.com/DoBestone/nexcore-sdk/issues"
+    "url": "https://github.com/Tovanix2021/tovanix-sdk/issues"
   }
 }

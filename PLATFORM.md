@@ -171,6 +171,6 @@ Tovanix(原 NexCore)自 **2021 年 7 月** 启动,从最初的多链收款单业
 
 ## 反馈
 
-- [GitHub Issues](https://github.com/DoBestone/nexcore-sdk/issues) — 公开 Bug / 需求讨论
+- [GitHub Issues](https://github.com/Tovanix2021/tovanix-sdk/issues) — 公开 Bug / 需求讨论
 - Tovanix 用户后台「工单」 — 私下技术支持
 - `business@tovanix.com` — 商务合作 / 大客户对接

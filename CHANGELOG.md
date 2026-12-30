@@ -117,7 +117,7 @@
 - PHP — `composer.json`(`composer require nexcore/sdk`)
 - Python — `pyproject.toml`(`pip install nexcore-sdk`)
 - Node.js — `package.json`(`npm install @nexcore/sdk`,含 repository / bugs / homepage)
-- Go — `module github.com/DoBestone/nexcore-sdk/go`(`go get` 跟公开仓库地址对齐)
+- Go — 模块路径见 [go.mod](go/go.mod)，仓库迁移不改变既有导入路径。
 
 ### 安全
 
