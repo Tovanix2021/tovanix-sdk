@@ -6,41 +6,48 @@ on:
   pull_request:
     branches: [main]
 
-# SDK 是供开发者嵌入的库代码,不打包成二进制 / 不部署.
-# CI 只做轻量的语法 / 类型 / 静态检查 + 单元测试(跨语言 fixture 一致性验证).
+permissions:
+  contents: read
 
 jobs:
-  # ============ Go — vet + test ============
   go:
     name: Go ${{ matrix.go-version }} · vet + test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
+      fail-fast: false
       matrix:
         go-version: ['1.21', '1.22']
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ matrix.go-version }}
+          # The standard-library-only module has no go.sum to use as a cache key.
+          cache: false
       - name: go vet
         working-directory: go
-        run: go vet ./
+        run: go vet ./...
       - name: go test (signature parity)
         working-directory: go
         run: go test -v ./...
 
-  # ============ Node.js — syntax + node:test ============
   node:
     name: Node.js ${{ matrix.node-version }} · syntax + test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
+      fail-fast: false
       matrix:
         node-version: ['18', '20', '22']
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node-version }}
+          package-manager-cache: false
       - name: node --check (syntax)
         working-directory: node
         run: |
@@ -51,57 +58,63 @@ jobs:
       - name: TypeScript .d.ts type check
         working-directory: node
         run: |
-          npm install --no-save --silent typescript@5
-          npx tsc --noEmit --strict index.d.ts
+          npm install --no-save --ignore-scripts --no-audit --no-fund typescript@5
+          ./node_modules/.bin/tsc --noEmit --strict index.d.ts
       - name: node --test (signature parity)
         working-directory: node
         run: node --test test/*.test.js
 
-  # ============ Python — import + unittest ============
   python:
     name: Python ${{ matrix.python-version }} · import + test
-    runs-on: ubuntu-latest
+    # GitHub provides Python 3.8 for Ubuntu 24.04 but not 26.04.
+    runs-on: ubuntu-24.04
     strategy:
+      fail-fast: false
       matrix:
         python-version: ['3.8', '3.10', '3.12']
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Install runtime deps
-        run: pip install requests
-      - name: Import check
-        working-directory: python
-        run: python -c "import nexcore; print('nexcore.Client OK')"
-      - name: Syntax check examples
-        working-directory: python
+      - name: Install SDK and declared dependencies
         run: |
-          for f in examples/*.py; do
-            python -m py_compile "$f"
-          done
+          python -m pip install ./python
+          python -m pip check
+      - name: Import installed SDK
+        run: python -I -c "from nexcore import Client; import requests, cryptography"
+      - name: Syntax check sources, examples and tests
+        working-directory: python
+        run: python -m compileall -q nexcore examples tests
       - name: unittest (signature parity)
         working-directory: python
         run: python -m unittest discover tests -v
 
-  # ============ PHP — php -l + signature parity test ============
   php:
     name: PHP ${{ matrix.php-version }} · lint + test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
+      fail-fast: false
       matrix:
         php-version: ['7.4', '8.1', '8.3']
     steps:
-      - uses: actions/checkout@v4
-      - uses: shivammathur/setup-php@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
         with:
           php-version: ${{ matrix.php-version }}
           extensions: curl, json, openssl
+          coverage: none
       - name: php -l (src + examples + tests)
+        shell: bash
         working-directory: php
-        run: |
-          find src -name '*.php' -exec php -l {} \;
-          for f in examples/*.php tests/*.php; do php -l "$f"; done
-      - name: php run signature parity test
+        run: find src examples tests -type f -name '*.php' -print0 | xargs -0 -n 1 php -l
+      - name: Payment signature parity
         working-directory: php
         run: php tests/PaymentSignTest.php
+      - name: Virtual card signature parity (v2)
+        working-directory: php
+        run: php tests/VCardSignV2Test.php
